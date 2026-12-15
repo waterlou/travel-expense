@@ -10,7 +10,7 @@ import {
 } from '@mui/material'
 import { AccountBalance, GroupWork, PictureAsPdf } from '@mui/icons-material'
 import { useT } from '@/lib/i18n/LanguageContext'
-import { appUrl } from '@/lib/utils'
+import { appUrl, equalSplitShare } from '@/lib/utils'
 
 export default function BalancePage() {
   const params = useParams()
@@ -113,16 +113,10 @@ export default function BalancePage() {
       }
     })
 
-    const manualTotal = exp.splits?.reduce((sum: number, s: any) => sum + (s.amount || 0), 0) || 0
-    const manualCount = exp.splits?.filter((s: any) => s.amount != null).length || 0
-    const equalCount = (travel.members?.length || 1) - manualCount
+    const equalShare = equalSplitShare(exp.amount, exp.splits)
 
-    exp.splits?.forEach((split: any) => {
-      let splitAmount = split.amount
-      if (splitAmount == null) {
-        const remaining = exp.amount - manualTotal
-        splitAmount = equalCount > 0 ? remaining / equalCount : 0
-      }
+    exp.splits?.forEach((split: { amount?: number | null; memberId: string }) => {
+      const splitAmount = split.amount != null ? split.amount : equalShare
       if (!balanceByMember[split.memberId]) return
       balanceByMember[split.memberId][exp.currency] -= splitAmount
     })

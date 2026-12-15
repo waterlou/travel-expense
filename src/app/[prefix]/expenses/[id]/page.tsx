@@ -68,6 +68,9 @@ export default function EditExpensePage() {
           splitType: exp.splitType,
           confirmed: exp.confirmed,
         })
+        if (exp.splits?.length) {
+          setSplitMemberIds(exp.splits.map((sp: { memberId: string }) => sp.memberId))
+        }
         if (exp.splitType === 'manual' && exp.splits) {
           const s: Record<string, string> = {}
           exp.splits.forEach((sp: any) => {

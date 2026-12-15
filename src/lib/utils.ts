@@ -41,6 +41,19 @@ export function formatCurrency(amount: number, currency: string): string {
   }).format(amount)
 }
 
+// Amount each unset (equal) split receives. Only the expense's own splits
+// participate — members excluded from the split do not dilute the share.
+export function equalSplitShare(amount: number, splits?: { amount?: number | null }[] | null): number {
+  if (!splits?.length) return 0
+  let manualTotal = 0
+  let equalCount = 0
+  for (const split of splits) {
+    if (split.amount == null) equalCount++
+    else manualTotal += split.amount
+  }
+  return equalCount > 0 ? (amount - manualTotal) / equalCount : 0
+}
+
 // Strict YYYY-MM-DD calendar date (rejects 2026-02-30, 2026-13-99).
 export function isValidDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false

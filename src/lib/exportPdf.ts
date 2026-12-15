@@ -1,5 +1,5 @@
 import { PDFDocument, rgb, StandardFonts, PDFFont, PDFPage } from 'pdf-lib'
-import { appUrl } from '@/lib/utils'
+import { appUrl, equalSplitShare } from '@/lib/utils'
 
 const MARGIN = 14
 const PAGE_W = 210
@@ -197,12 +197,9 @@ function calcBals(exps: any[], members: any[], currencies: string[]) {
     const epT = ep.reduce((s: number, p: any) => s + (p.amount || 0), 0)
     bm[exp.paidById][exp.currency] += exp.amount - epT
     ep.forEach((p: any) => { if (bm[p.memberId]) bm[p.memberId][exp.currency] += p.amount })
-    const mT = exp.splits?.reduce((s: number, sp: any) => s + (sp.amount || 0), 0) || 0
-    const mC = exp.splits?.filter((sp: any) => sp.amount != null).length || 0
-    const eC = (members?.length || 1) - mC
-    exp.splits?.forEach((sp: any) => {
-      let a = sp.amount
-      if (a == null) a = eC > 0 ? (exp.amount - mT) / eC : 0
+    const equalShare = equalSplitShare(exp.amount, exp.splits)
+    exp.splits?.forEach((sp: { amount?: number | null; memberId: string }) => {
+      const a = sp.amount != null ? sp.amount : equalShare
       if (bm[sp.memberId]) bm[sp.memberId][exp.currency] -= a
     })
   })
@@ -254,17 +251,8 @@ export async function exportPdf(
     const ep = safeJson(e.extraPayers, [])
     const breakdown = members.map((m: any) => {
       const paid = (m.id === e.paidById ? e.amount : 0) + (ep.find((p: any) => p.memberId === m.id)?.amount || 0)
-      const split = e.splits?.find((s: any) => s.memberId === m.id)
-      let owe = 0
-      if (split) {
-        if (split.amount != null) owe = split.amount
-        else {
-          const mT = e.splits.reduce((s: number, sp: any) => s + (sp.amount || 0), 0)
-          const mC = e.splits.filter((sp: any) => sp.amount != null).length
-          const eC = members.length - mC
-          owe = eC > 0 ? (e.amount - mT) / eC : 0
-        }
-      }
+      const split = e.splits?.find((s: { memberId: string; amount?: number | null }) => s.memberId === m.id)
+      const owe = split ? (split.amount != null ? split.amount : equalSplitShare(e.amount, e.splits)) : 0
       return { paid, owe }
     })
     const cells = [R.fmtDate(e.date), e.description || '-', `${e.amount.toFixed(2)} ${e.currency}`,

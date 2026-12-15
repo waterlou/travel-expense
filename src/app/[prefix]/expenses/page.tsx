@@ -11,7 +11,7 @@ import {
 import { Add, Edit, Delete, Image } from '@mui/icons-material'
 import { useT } from '@/lib/i18n/LanguageContext'
 import { LOCALE_TAGS } from '@/lib/i18n/translations'
-import { appUrl } from '@/lib/utils'
+import { appUrl, equalSplitShare } from '@/lib/utils'
 import ImageLightbox from '@/components/ImageLightbox'
 import { resolveCurrentMember } from '@/lib/single-user'
 
@@ -85,15 +85,11 @@ export default function ExpensesPage() {
     return `${primaryPayer} + ${extraNames.join(', ')} ${t('misc.paid')}`
   }
 
-  function calcSplitAmount(exp: any, split: any, memberCount: number) {
+  function calcSplitAmount(exp: { amount: number; splits?: { amount?: number | null }[] }, split: { amount?: number | null }) {
     if (split.amount != null) {
       return { amount: split.amount, isCalculated: false }
     }
-    const manualTotal = exp.splits?.reduce((s: number, sp: any) => s + (sp.amount || 0), 0) || 0
-    const manualCount = exp.splits?.filter((sp: any) => sp.amount != null).length || 0
-    const equalCount = memberCount - manualCount
-    const remaining = exp.amount - manualTotal
-    return { amount: equalCount > 0 ? remaining / equalCount : 0, isCalculated: true }
+    return { amount: equalSplitShare(exp.amount, exp.splits), isCalculated: true }
   }
 
   function groupByDate(exps: any[]): [string, any[]][] {
@@ -180,7 +176,7 @@ export default function ExpensesPage() {
                               {getPayersInfo(exp, travel.members)}
                             </Typography>
                             {exp.splits?.map((s: any) => {
-                              const { amount, isCalculated } = calcSplitAmount(exp, s, travel.members?.length || 1)
+                              const { amount, isCalculated } = calcSplitAmount(exp, s)
                               return (
                                 <Chip key={s.id} size="small"
                                   label={`${s.member?.name}: ${amount.toFixed(2)}`}

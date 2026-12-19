@@ -12,11 +12,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ trav
     where: {
       OR: [{ id: travelId }, { prefix: travelId }],
     },
+    include: { members: true },
   })
   if (!travel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!travel.members.some(m => m.userId === user.id)) {
+    return NextResponse.json({ error: 'Not a member' }, { status: 403 })
+  }
 
   const rates = await prisma.exchangeRate.findMany({
-    where: { travelId: travel.id },
+    where: { travelId: travel.id, toCurrency: travel.mainCurrency },
   })
 
   return NextResponse.json({ rates })

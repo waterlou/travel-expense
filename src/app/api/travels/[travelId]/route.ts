@@ -54,6 +54,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ trav
     // fields keep their current values. The prefix is stable across renames so
     // share links keep working.
     const data: Prisma.TravelUpdateInput = {}
+    let nextMain = travel.mainCurrency
     if (body.name !== undefined) {
       const name = typeof body.name === 'string' ? body.name.trim() : ''
       if (!name) return NextResponse.json({ error: 'Name is required' }, { status: 400 })
@@ -63,7 +64,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ trav
       if (typeof body.mainCurrency !== 'string' || !isValidCurrency(body.mainCurrency.toUpperCase())) {
         return NextResponse.json({ error: 'Invalid currency' }, { status: 400 })
       }
-      data.mainCurrency = body.mainCurrency.toUpperCase()
+      nextMain = body.mainCurrency.toUpperCase()
+      data.mainCurrency = nextMain
     }
     if (body.currencies !== undefined) {
       if (
@@ -75,8 +77,25 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ trav
       if (body.currencies.length > 10) {
         return NextResponse.json({ error: 'Maximum 10 additional currencies' }, { status: 400 })
       }
-      const main = (body.mainCurrency || travel.mainCurrency).toUpperCase()
-      data.currencies = JSON.stringify(body.currencies.map((c: string) => c.toUpperCase()).filter((c: string) => c !== main))
+    }
+    if (body.mainCurrency !== undefined || body.currencies !== undefined) {
+      const baseList: string[] = body.currencies !== undefined
+        ? (body.currencies as string[]).map((c: string) => c.toUpperCase())
+        : (JSON.parse(travel.currencies || '[]') as string[])
+      const desired = Array.from(new Set(baseList.filter((c: string) => c !== nextMain)))
+      const usedCurrencies = await prisma.expense.findMany({
+        where: { travelId: travel.id },
+        select: { currency: true },
+        distinct: ['currency'],
+      })
+      for (const row of usedCurrencies) {
+        const c = row.currency.toUpperCase()
+        if (c !== nextMain && !desired.includes(c)) desired.push(c)
+      }
+      if (desired.length > 10) {
+        return NextResponse.json({ error: 'Maximum 10 additional currencies (existing expenses use additional currencies)' }, { status: 400 })
+      }
+      data.currencies = JSON.stringify(desired)
     }
     if (body.startDate !== undefined) {
       if (body.startDate !== '' && (typeof body.startDate !== 'string' || !isValidDate(body.startDate))) {
@@ -106,9 +125,17 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ trav
       return NextResponse.json({ error: 'No fields to update' }, { status: 400 })
     }
 
-    const updated = await prisma.travel.update({
-      where: { id: travel.id },
-      data,
+    const updated = await prisma.$transaction(async (tx) => {
+      const updatedTravel = await tx.travel.update({
+        where: { id: travel.id },
+        data,
+      })
+      if (nextMain !== travel.mainCurrency) {
+        await tx.exchangeRate.deleteMany({
+          where: { travelId: travel.id, toCurrency: { not: nextMain } },
+        })
+      }
+      return updatedTravel
     })
 
     return NextResponse.json({ travel: updated })

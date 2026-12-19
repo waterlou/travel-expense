@@ -78,14 +78,19 @@ export async function POST(req: NextRequest) {
             const existing = await prisma.travel.findUnique({ where: { prefix: slug } })
             return !!existing
           })
-        : `${slugify(name)}-${randomSlugSuffix()}`
+        : `${slugify(name) || 'travel'}-${randomSlugSuffix()}`
       try {
+        const mainCur = (mainCurrency || 'USD').toUpperCase()
         travel = await prisma.travel.create({
           data: {
             name,
             prefix,
-            mainCurrency: (mainCurrency || 'USD').toUpperCase(),
-            currencies: JSON.stringify((currencies || []).map((c: string) => c.toUpperCase()).filter((c: string) => c !== (mainCurrency || 'USD').toUpperCase())),
+            mainCurrency: mainCur,
+            currencies: JSON.stringify(Array.from(new Set(
+              (currencies || [])
+                .map((c: string) => c.toUpperCase())
+                .filter((c: string) => c !== mainCur)
+            ))),
             startDate: startDate || null,
             endDate: endDate || null,
             expensePermission: expensePermission || 1,

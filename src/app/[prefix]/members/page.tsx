@@ -63,14 +63,14 @@ export default function MembersPage() {
     loadGroups()
   }, [prefix])
 
-  // Load invites separately (isAdmin isn't known until travel loads)
-  useEffect(() => {
-    if (travel) loadInvites()
-  }, [travel])
-
   const currentUser = travel?.members?.find((m: any) => m.userId === (session?.user as any)?.id)
   const isAdmin = currentUser?.isAdmin
   const members = travel?.members || []
+
+  // Load invites separately (only admins may list invite codes)
+  useEffect(() => {
+    if (isAdmin) loadInvites()
+  }, [travel, isAdmin])
 
   async function generateInvite() {
     const res = await fetch(appUrl(`/api/travels/${prefix}/invites`), {

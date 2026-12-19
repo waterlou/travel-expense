@@ -48,7 +48,7 @@ export default function BalancePage() {
   }, [prefix])
 
   async function updateRate(currency: string, rate: string) {
-    setRates({ ...rates, [currency]: rate })
+    setRates(prev => ({ ...prev, [currency]: rate }))
     await fetch(appUrl(`/api/travels/${prefix}/rates`), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -63,7 +63,11 @@ export default function BalancePage() {
       const res = await fetch(appUrl(`/api/rates-proxy?from=${travel.mainCurrency}`))
       const data = await res.json()
       const fetchedRates = data.rates || {}
-      const currencyList = [travel.mainCurrency, ...(JSON.parse(travel.currencies || '[]'))]
+      const currencyList = Array.from(new Set([
+        travel.mainCurrency,
+        ...(JSON.parse(travel.currencies || '[]') as string[]),
+        ...expenses.filter(e => e.confirmed).map(e => e.currency),
+      ]))
       let count = 0
       for (const c of currencyList) {
         if (c !== travel.mainCurrency && fetchedRates[c] != null) {
@@ -84,8 +88,9 @@ export default function BalancePage() {
   if (loading) return <Box textAlign="center" py={4}><CircularProgress /></Box>
   if (!travel) return <Typography>{t('common.notFound')}</Typography>
 
-  const currencies = [travel.mainCurrency, ...(JSON.parse(travel.currencies || '[]'))]
   const confirmedExpenses = expenses.filter(e => e.confirmed)
+  const configuredCurrencies: string[] = JSON.parse(travel.currencies || '[]')
+  const currencies = Array.from(new Set([travel.mainCurrency, ...configuredCurrencies, ...confirmedExpenses.map(e => e.currency)]))
 
   const balanceByMember: Record<string, Record<string, number>> = {}
   const convertedBalance: Record<string, number> = {}

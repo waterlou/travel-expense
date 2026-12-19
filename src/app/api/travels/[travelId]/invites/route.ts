@@ -15,6 +15,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ trav
     include: { members: true },
   })
   if (!travel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  const member = travel.members.find(m => m.userId === user.id)
+  if (!member?.isAdmin) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
   const invites = await prisma.invitation.findMany({
     where: { travelId: travel.id },

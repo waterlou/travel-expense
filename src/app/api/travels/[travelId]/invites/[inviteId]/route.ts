@@ -19,10 +19,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ tr
   if (!member?.isAdmin) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
   const body = await req.json()
-  const invite = await prisma.invitation.update({
-    where: { id: inviteId },
-    data: { active: body.active === true },
+  if (typeof body.active !== 'boolean') {
+    return NextResponse.json({ error: 'active must be a boolean' }, { status: 400 })
+  }
+  const invite = await prisma.invitation.findFirst({
+    where: { id: inviteId, travelId: travel.id },
+  })
+  if (!invite) return NextResponse.json({ error: 'Invite not found' }, { status: 404 })
+
+  const updated = await prisma.invitation.update({
+    where: { id: invite.id },
+    data: { active: body.active },
   })
 
-  return NextResponse.json({ invite })
+  return NextResponse.json({ invite: updated })
 }

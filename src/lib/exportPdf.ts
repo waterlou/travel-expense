@@ -136,42 +136,113 @@ class Renderer {
     this.y += ptMm(13) + 2
   }
 
+  // Measure text width in mm.
+  textWidthMm(text: string, size = 7, font?: PDFFont): number {
+    return (font ?? this.fontCjk).widthOfTextAtSize(text, size) / 2.83465
+  }
+
+  private wrapLines(text: string, widthMm: number, font: PDFFont, size: number): string[] {
+    if (!text) return ['']
+    const maxWidth = Math.max(1, widthMm) * 2.83465
+    const lines: string[] = []
+    let line = ''
+    for (const ch of Array.from(text)) {
+      if (ch === '\n') {
+        lines.push(line)
+        line = ''
+        continue
+      }
+      if (line && font.widthOfTextAtSize(line + ch, size) > maxWidth) {
+        const breakAt = line.lastIndexOf(' ')
+        if (breakAt > 0) {
+          lines.push(line.slice(0, breakAt).trimEnd())
+          line = line.slice(breakAt + 1) + ch
+        } else {
+          lines.push(line.trimEnd())
+          line = ch
+        }
+      } else {
+        line += ch
+      }
+    }
+    if (line || lines.length === 0) lines.push(line.trimEnd())
+    return lines
+  }
+
+  private drawAt(
+    text: string,
+    x: number,
+    yTop: number,
+    opts: { size?: number; color?: typeof BLACK; font?: PDFFont },
+    rightBoundary?: number,
+  ) {
+    const size = opts.size ?? 8
+    const font = opts.font ?? this.fontCjk
+    const color = opts.color ?? BLACK
+    const bo = baselineOffset(this.useCjk, size)
+    const width = rightBoundary !== undefined ? font.widthOfTextAtSize(text, size) : 0
+    const px = rightBoundary !== undefined ? rightBoundary * 2.83465 - width : x * 2.83465
+    const py = (PAGE_H - yTop - bo) * 2.83465
+    this.page.drawText(text, { x: px, y: py, size, font, color })
+  }
+
   // Table helper: header row + data rows
   table(options: {
     headers: string[]
     widths: number[]
-    rows: { cells: string[]; colors?: (typeof BLACK)[] }[]
+    rows: { cells: string[]; colors?: (typeof BLACK)[]; group?: boolean }[]
     rightAlign?: number[]
+    wrapCols?: number[]
   }) {
-    const { headers, widths, rows, rightAlign } = options
-    const h = lineH(7, this.useCjk)
-    this.ensure(h + 2)
+    const { headers, widths, rows, rightAlign, wrapCols } = options
+    const size = 7
+    const lh = lineH(size, this.useCjk)
+    this.ensure(lh + 2)
     this.y += 1
 
     // Header bar + text
-    this.rect(h, CORAL)
+    this.rect(lh, CORAL)
     headers.forEach((text, i) => {
       const x = MARGIN + widths.slice(0, i).reduce((a, b) => a + b, 0)
-      const opts = { size: 7, color: WHITE as typeof BLACK }
+      const opts = { size, color: WHITE as typeof BLACK }
       if (rightAlign?.includes(i)) this.txtR(text, x + widths[i], opts)
       else this.txt(text, x, opts)
     })
-    this.y += h + 0.5
+    this.y += lh + 0.5
 
     // Data rows
     rows.forEach(row => {
-      const rh = lineH(7, this.useCjk)
-      this.ensure(rh + 1)
-      row.cells.forEach((text, i) => {
-        const x = MARGIN + widths.slice(0, i).reduce((a, b) => a + b, 0)
+      if (row.group) {
+        const groupSize = 7.5
+        const groupH = lineH(groupSize, this.useCjk)
+        this.ensure(groupH + 2)
+        this.y += 1
+        this.drawAt(row.cells[0] || '', MARGIN, this.y, { size: groupSize, color: BLACK, font: this.fontCjk })
+        this.y += groupH + 0.4
+        return
+      }
+      const cells = row.cells.map((text, i) => {
         const color = row.colors?.[i] ?? BLACK
         const isNum = /^[+\-]?\d/.test(text) && rightAlign?.includes(i)
         const font = isNum ? this.fontNum : this.fontCjk
-        const opts = { size: 7, color, font }
-        if (rightAlign?.includes(i)) this.txtR(text, x + widths[i], opts)
-        else this.txt(text, x, opts)
+        const lines = wrapCols?.includes(i) && !rightAlign?.includes(i)
+          ? this.wrapLines(text || '', Math.max(1, widths[i] - 0.8), font, size)
+          : [text]
+        return { lines, color, font }
       })
-      this.y += rh + 0.3
+      const maxLines = Math.max(1, ...cells.map(cell => cell.lines.length))
+      const rowH = maxLines * lh
+      this.ensure(rowH + 1)
+      const rowTop = this.y
+      cells.forEach((cell, i) => {
+        const x = MARGIN + widths.slice(0, i).reduce((a, b) => a + b, 0)
+        const rightBoundary = rightAlign?.includes(i) ? x + widths[i] : undefined
+        const opts = { size, color: cell.color, font: cell.font }
+        cell.lines.forEach((line, li) => {
+          this.drawAt(line, x, rowTop + li * lh, opts, rightBoundary)
+        })
+      })
+      this.y += rowH + 0.3
     })
     this.y += 2
   }
@@ -219,12 +290,17 @@ export async function exportPdf(
   travel: any, expenses: any[], groups: any[], rates: Record<string, string>, groupMode: boolean,
   t: (k: string) => string, locale = 'en',
 ) {
-  const useCjk = needsCjk(travel, expenses, t)
+  const sortedExpenses = [...expenses].sort((a: any, b: any) =>
+    String(a.date || '').localeCompare(String(b.date || '')) ||
+    String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+  )
+  const useCjk = needsCjk(travel, sortedExpenses, t)
   const mc = travel.mainCurrency
-  const currencies = [mc, ...(JSON.parse(travel.currencies || '[]'))]
+  const confirmed = sortedExpenses.filter((e: any) => e.confirmed)
+  const configuredCurrencies: string[] = JSON.parse(travel.currencies || '[]')
+  const currencies = Array.from(new Set([mc, ...configuredCurrencies, ...confirmed.map((e: any) => e.currency)]))
   const members = (travel.members || []).sort((a: any, b: any) => a.id.localeCompare(b.id))
-  const confirmed = expenses.filter((e: any) => e.confirmed)
-  const bm = calcBals(expenses, members, currencies)
+  const bm = calcBals(sortedExpenses, members, currencies)
   const dRows = displayRows(travel, groups, groupMode)
 
   const doc = await PDFDocument.create()
@@ -242,34 +318,67 @@ export async function exportPdf(
   R.section(`1. ${t('nav.expenses')}`)
 
   const memCount = members.length
-  const nameW = Math.min(18, (CONTENT_W - 70) / memCount)
-  const expenseWidths = [22, CONTENT_W - 70 - nameW * memCount, 28]
-  for (let i = 0; i < memCount; i++) expenseWidths.push(nameW)
 
-  const eRows: { cells: string[]; colors: (typeof BLACK)[] }[] = []
+  const eRows: { cells: string[]; colors?: (typeof BLACK)[]; group?: boolean }[] = []
+  let currentDate = ''
   confirmed.forEach((e: any) => {
+    if (e.date !== currentDate) {
+      currentDate = e.date
+      eRows.push({ cells: [R.fmtDate(e.date)], group: true })
+    }
     const ep = safeJson(e.extraPayers, [])
+    const epT = ep.reduce((s: number, p: { amount?: number }) => s + (p.amount || 0), 0)
     const breakdown = members.map((m: any) => {
-      const paid = (m.id === e.paidById ? e.amount : 0) + (ep.find((p: any) => p.memberId === m.id)?.amount || 0)
+      const isMainPayer = m.id === e.paidById
+      const paid = (isMainPayer ? e.amount - epT : 0) + (ep.find((p: { memberId: string; amount?: number }) => p.memberId === m.id)?.amount || 0)
       const split = e.splits?.find((s: { memberId: string; amount?: number | null }) => s.memberId === m.id)
       const owe = split ? (split.amount != null ? split.amount : equalSplitShare(e.amount, e.splits)) : 0
       return { paid, owe }
     })
-    const cells = [R.fmtDate(e.date), e.description || '-', `${e.amount.toFixed(2)} ${e.currency}`,
+    const cells = [e.description || '-', `${e.amount.toFixed(2)} ${e.currency}`,
       ...breakdown.map((b: any) => b.paid > 0 ? `+${b.paid.toFixed(2)}` : '')]
-    const colors: (typeof BLACK)[] = [BLACK, BLACK, BLACK, ...breakdown.map((b: any) => b.paid > 0 ? GREEN : BLACK)]
+    const colors: (typeof BLACK)[] = [BLACK, BLACK, ...breakdown.map((b: any) => b.paid > 0 ? GREEN : BLACK)]
     eRows.push({ cells, colors })
 
-    const cells2 = ['', '', '', ...breakdown.map((b: any) => b.owe > 0 ? `${b.owe.toFixed(2)}` : '')]
-    const colors2: (typeof BLACK)[] = [BLACK, BLACK, BLACK, ...breakdown.map((b: any) => b.owe > 0 ? RED : BLACK)]
+    const cells2 = ['', '', ...breakdown.map((b: any) => b.owe > 0 ? `${b.owe.toFixed(2)}` : '')]
+    const colors2: (typeof BLACK)[] = [BLACK, BLACK, ...breakdown.map((b: any) => b.owe > 0 ? RED : BLACK)]
     eRows.push({ cells: cells2, colors: colors2 })
   })
 
+  const pad = 1.4
+  const amountHeader = t('expense.amount')
+  const amountW = Math.max(22, Math.max(
+    R.textWidthMm(amountHeader, 7),
+    ...confirmed.map((e: any) => R.textWidthMm(`${e.amount.toFixed(2)} ${e.currency}`, 7, R.fontNum))
+  ) + pad)
+  let memberWidths: number[] = members.map((m: any, idx: number) => {
+    const col = 2 + idx
+    const cellTexts = eRows.filter(row => !row.group).map(row => row.cells[col] || '')
+    const maxText = Math.max(
+      R.textWidthMm(m.name, 7),
+      ...cellTexts.map(text => R.textWidthMm(text, 7, /^[+\-]?\d/.test(text) ? R.fontNum : R.fontCjk))
+    )
+    return Math.min(20, Math.max(10, maxText + pad))
+  })
+  let descW = CONTENT_W - amountW - memberWidths.reduce((a, b) => a + b, 0)
+  const minDescW = memCount <= 7 ? 40 : 24
+  if (descW < minDescW) {
+    const budget = CONTENT_W - amountW - minDescW
+    const sumMember = memberWidths.reduce((a, b) => a + b, 0)
+    if (budget > 0 && sumMember > 0) {
+      const scale = budget / sumMember
+      memberWidths = memberWidths.map(w => Math.max(8, w * scale))
+    }
+    descW = Math.max(8, CONTENT_W - amountW - memberWidths.reduce((a, b) => a + b, 0))
+  }
+  const expenseWidths = [descW, amountW, ...memberWidths]
+
   R.table({
-    headers: [t('expense.date'), t('expense.description'), t('expense.amount'), ...members.map((m: any) => m.name)],
+    headers: [t('expense.description'), t('expense.amount'), ...members.map((m: any) => m.name)],
     widths: expenseWidths,
     rows: eRows,
-    rightAlign: [2, ...Array.from({ length: memCount }, (_, i) => i + 3)],
+    rightAlign: [1, ...Array.from({ length: memCount }, (_, i) => i + 2)],
+    wrapCols: [0],
   })
 
   // ─── 2. Balance Per Currency ───
@@ -292,6 +401,7 @@ export async function exportPdf(
       return { cells, colors }
     }),
     rightAlign: Array.from({ length: currencies.length }, (_, i) => i + 1),
+    wrapCols: [0],
   })
 
   // ─── 3. Converted Balance ───
@@ -322,10 +432,11 @@ export async function exportPdf(
       }
     }),
     rightAlign: [1],
+    wrapCols: [0],
   })
 
   // ─── 4. Images ───
-  const withImgs = expenses.filter((e: any) => e.imageUrl)
+  const withImgs = sortedExpenses.filter((e: any) => e.imageUrl)
   if (withImgs.length) {
     R.section(`4. ${t('pdf.receiptImages')}`)
     for (const exp of withImgs) {

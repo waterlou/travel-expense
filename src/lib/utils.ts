@@ -97,12 +97,36 @@ export function isValidCurrency(c: string): boolean {
   return /^[A-Z]{3}$/.test(c) && ISO_CURRENCIES.has(c)
 }
 
-// extraPayers must be an array of member ids (extra payers beyond paidById).
-export function validateExtraPayers(extraPayers: unknown, memberIds: string[]): string | null {
+// extraPayers: co-payers beyond paidById, each with the amount they paid.
+export interface ExtraPayer {
+  memberId: string
+  amount: number
+}
+
+export function validateExtraPayers(
+  extraPayers: unknown,
+  memberIds: string[],
+  amount?: number,
+  paidById?: string,
+): string | null {
   if (extraPayers === undefined || extraPayers === null) return null
   if (!Array.isArray(extraPayers)) return 'extraPayers must be an array'
-  if (extraPayers.some(id => typeof id !== 'string' || !memberIds.includes(id))) {
-    return 'Invalid extra payer'
+  const seen = new Set<string>()
+  let total = 0
+  for (const raw of extraPayers) {
+    if (!raw || typeof raw !== 'object') return 'Invalid extra payer'
+    const { memberId, amount: payerAmount } = raw as { memberId?: unknown; amount?: unknown }
+    if (typeof memberId !== 'string' || !memberIds.includes(memberId)) return 'Invalid extra payer'
+    if (paidById && memberId === paidById) return 'Co-payer cannot be the main payer'
+    if (seen.has(memberId)) return 'Duplicate extra payer'
+    seen.add(memberId)
+    if (typeof payerAmount !== 'number' || !Number.isFinite(payerAmount) || payerAmount <= 0) {
+      return 'Extra payer amounts must be positive numbers'
+    }
+    total += payerAmount
+  }
+  if (amount != null && total > amount + 1e-9) {
+    return 'Extra payer amounts exceed the expense amount'
   }
   return null
 }
@@ -127,13 +151,20 @@ export function validateSplits(splits: unknown, memberIds: string[], amount: num
   let sum = 0
   for (const [id, v] of Object.entries(splits as Record<string, unknown>)) {
     if (!memberIds.includes(id)) return `Invalid split member: ${id}`
-    if (v === null || v === '') continue
+    if (v === null || (typeof v === 'string' && v.trim() === '')) continue
     const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
     if (!Number.isFinite(n) || n < 0) return 'Split amounts must be non-negative numbers'
     sum += n
   }
   if (sum > amount + 1e-9) return 'Split amounts exceed the expense amount'
   return null
+}
+
+export function parseSplitAmount(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string' && value.trim() === '') return null
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN
+  return Number.isFinite(n) ? n : null
 }
 
 // Expense permission levels are 1-4 (integers); anything else would fall

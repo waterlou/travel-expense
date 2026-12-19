@@ -115,7 +115,7 @@ Travel + all expenses + all rates in one round trip — preferred for agent cont
 }
 ```
 
-`rates` entries: `{ "id": "...", "travelId": "...", "fromCurrency": "EUR", "toCurrency": "USD", "rate": 1.09, "updatedAt": "..." }`. In an equal split `amount: null` means "computed as total / member count" — compute it yourself.
+`rates` entries: `{ "id": "...", "travelId": "...", "fromCurrency": "EUR", "toCurrency": "USD", "rate": 1.09, "updatedAt": "..." }`. In an equal split `amount: null` means "computed as total / number of split members" — compute it yourself.
 
 ### 6. `PUT /api/travels/{idOrPrefix}`
 
@@ -133,11 +133,11 @@ Admin only. Permanently deletes the travel and everything in it. → `{ "success
 
 ### 9. `POST /api/travels/{idOrPrefix}/expenses`
 
-Body: `{ "date": "YYYY-MM-DD", "description"?: string, "amount": number, "currency"?: string, "paidById": memberId, "extraPayers"?: string[], "splitType"?: "equal" | "manual", "splitMemberIds"?: string[], "confirmed"?: boolean, "splits"?: { [memberId]: string | null }, "imageUrl"?: string }` → 201 `{ "expense": { ... } }`.
+Body: `{ "date": "YYYY-MM-DD", "description"?: string, "amount": number, "currency"?: string, "paidById": memberId, "extraPayers"?: { "memberId": string, "amount": number }[], "splitType"?: "equal" | "manual", "splitMemberIds"?: string[], "confirmed"?: boolean, "splits"?: { [memberId]: string | null }, "imageUrl"?: string }` → 201 `{ "expense": { ... } }`.
 
 `date`, `amount`, and `paidById` are required. `currency` defaults to the travel's `mainCurrency`. `paidById` must be a member id from the travel payload; invalid payer → 400. `splitMemberIds` defaults to all members. For manual splits, provide `splits` amounts (strings, e.g. `"21.25"`); equal splits leave them `null`.
 
-Validation (invalid → 400): `date` must be a real `YYYY-MM-DD`; `amount` must be a JSON number > 0 (0, negatives, and strings are rejected); `currency` a whitelisted ISO 4217 code; `splitType` exactly `"equal"` or `"manual"`; `extraPayers` an array of member ids; `splitMemberIds` a non-empty array of member ids (omit it to split among all members); `splits` keys must be member ids, values non-negative numbers, and their total must not exceed `amount` (it may be less — partial splits are allowed).
+Validation (invalid → 400): `date` must be a real `YYYY-MM-DD`; `amount` must be a JSON number > 0 (0, negatives, and strings are rejected); `currency` a whitelisted ISO 4217 code; `splitType` exactly `"equal"` or `"manual"`; `extraPayers` an array of `{ memberId, amount }` objects (valid member ids, positive finite amounts, no duplicates, not the main payer, total not exceeding `amount`); `splitMemberIds` a non-empty array of member ids (omit it to split among all members); `splits` keys must be split member ids, values non-negative numbers, and their total must not exceed `amount` (it may be less — partial splits are allowed).
 
 ### 10. `GET /api/travels/{idOrPrefix}/expenses/{eid}`
 
@@ -198,5 +198,5 @@ Admin only. Removes the group (members are unassigned, not deleted). → `{ "suc
 - Single-user mode has exactly one member (the Admin) — use its id for `paidById` and splits.
 - Delete is permanent; confirm before deleting.
 - Compute settlement/balance yourself from expenses; there is no balance endpoint.
-- Splits are **snapshotted** at expense creation — members who join later are not added to existing splits automatically. To re-split after new members join, `PUT /expenses/{eid}` with the new `splitMemberIds` (equal splits leave `amount: null`; compute each share as `amount / member count`).
+- Splits are **snapshotted** at expense creation — members who join later are not added to existing splits automatically. To re-split after new members join, `PUT /expenses/{eid}` with the new `splitMemberIds` (equal splits leave `amount: null`; compute each share as `amount / number of split members`).
 - Multi-person workflow: create the trip with `members` pre-registered (section 3), then `POST /invites` one code per person and share each `<base>/invite?code=...` link. You cannot add people to an existing trip directly via the API — only via invite codes.

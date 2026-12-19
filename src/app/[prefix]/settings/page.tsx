@@ -71,6 +71,10 @@ export default function SettingsPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Failed to update')
+      if (data.travel) {
+        setSelectedCurrencies(JSON.parse(data.travel.currencies || '[]'))
+        setForm(prev => ({ ...prev, mainCurrency: data.travel.mainCurrency }))
+      }
       setSuccess(t('settings.saved'))
     } catch (e: any) {
       setError(e.message)

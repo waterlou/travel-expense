@@ -18,33 +18,37 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ trav
   const member = travel.members.find(m => m.userId === user.id)
   if (!member?.isAdmin) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
+  const group = await prisma.memberGroup.findFirst({
+    where: { id: gid, travelId: travel.id },
+  })
+  if (!group) return NextResponse.json({ error: 'Group not found' }, { status: 404 })
+
   try {
     const body = await req.json()
     const { name, memberIds } = body
 
-    // Remove all members from this group first
-    await prisma.travelMember.updateMany({
-      where: { groupId: gid, travelId: travel.id },
-      data: { groupId: null },
-    })
-
-    // Update group name
-    await prisma.memberGroup.update({
-      where: { id: gid },
-      data: { name: name || undefined },
-    })
-
-    // Assign new members
-    if (memberIds?.length) {
-      await prisma.travelMember.updateMany({
-        where: { id: { in: memberIds }, travelId: travel.id },
-        data: { groupId: gid },
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.travelMember.updateMany({
+        where: { groupId: group.id, travelId: travel.id },
+        data: { groupId: null },
       })
-    }
 
-    const updated = await prisma.memberGroup.findUnique({
-      where: { id: gid },
-      include: { members: true },
+      await tx.memberGroup.update({
+        where: { id: group.id },
+        data: { name: name || undefined },
+      })
+
+      if (memberIds?.length) {
+        await tx.travelMember.updateMany({
+          where: { id: { in: memberIds }, travelId: travel.id },
+          data: { groupId: group.id },
+        })
+      }
+
+      return tx.memberGroup.findUnique({
+        where: { id: group.id },
+        include: { members: true },
+      })
     })
 
     return NextResponse.json({ group: updated })
@@ -69,12 +73,18 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ t
   const member = travel.members.find(m => m.userId === user.id)
   if (!member?.isAdmin) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
-  // Remove group from members
-  await prisma.travelMember.updateMany({
-    where: { groupId: gid, travelId: travel.id },
-    data: { groupId: null },
+  const group = await prisma.memberGroup.findFirst({
+    where: { id: gid, travelId: travel.id },
+  })
+  if (!group) return NextResponse.json({ error: 'Group not found' }, { status: 404 })
+
+  await prisma.$transaction(async (tx) => {
+    await tx.travelMember.updateMany({
+      where: { groupId: group.id, travelId: travel.id },
+      data: { groupId: null },
+    })
+    await tx.memberGroup.delete({ where: { id: group.id } })
   })
 
-  await prisma.memberGroup.delete({ where: { id: gid } })
   return NextResponse.json({ success: true })
 }

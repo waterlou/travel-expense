@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getRequestUser } from '@/lib/api-key'
 import { prisma } from '@/lib/prisma'
-import { canAddExpense, isValidCurrency, isValidDate, validateExtraPayers, validateSplitMemberIds, validateSplits } from '@/lib/utils'
+import { canAddExpense, isValidCurrency, isValidDate, validateExtraPayers, validateSplitMemberIds, validateSplits, parseSplitAmount } from '@/lib/utils'
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ travelId: string }> }) {
   const { user } = await getRequestUser(req)
@@ -74,11 +74,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tra
     if (!memberIds.includes(paidById)) {
       return NextResponse.json({ error: 'Invalid payer' }, { status: 400 })
     }
-    const extraPayersErr = validateExtraPayers(extraPayers, memberIds)
+    const extraPayersErr = validateExtraPayers(extraPayers, memberIds, amount, paidById)
     if (extraPayersErr) return NextResponse.json({ error: extraPayersErr }, { status: 400 })
     const splitMembersErr = validateSplitMemberIds(splitMemberIds, memberIds)
     if (splitMembersErr) return NextResponse.json({ error: splitMembersErr }, { status: 400 })
-    const splitsErr = validateSplits(splits, memberIds, amount)
+    const splitIds: string[] = splitMemberIds || travel.members.map((m: { id: string }) => m.id)
+    const splitsErr = validateSplits(splits, splitIds, amount)
     if (splitsErr) return NextResponse.json({ error: splitsErr }, { status: 400 })
 
     const expense = await prisma.expense.create({
@@ -94,9 +95,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tra
         confirmed: confirmed !== false,
         imageUrl: imageUrl || null,
         splits: {
-          create: (splitMemberIds || travel.members.map((m: any) => m.id)).map((id: string) => ({
+          create: splitIds.map((id: string) => ({
             memberId: id,
-            amount: splits?.[id] != null ? parseFloat(splits[id]) : null,
+            amount: parseSplitAmount(splits?.[id]),
           })),
         },
       },

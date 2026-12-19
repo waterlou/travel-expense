@@ -20,6 +20,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ trav
     },
   })
   if (!travel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!travel.members.some(m => m.userId === user.id)) {
+    return NextResponse.json({ error: 'Not a member' }, { status: 403 })
+  }
 
   return NextResponse.json({ members: travel.members })
 }

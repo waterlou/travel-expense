@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getRequestUser } from '@/lib/api-key'
 import { prisma } from '@/lib/prisma'
-import { canEditExpense, canDeleteExpense, isValidCurrency, isValidDate, validateExtraPayers, validateSplitMemberIds, validateSplits } from '@/lib/utils'
+import { canEditExpense, canDeleteExpense, isValidCurrency, isValidDate, validateExtraPayers, validateSplitMemberIds, validateSplits, parseSplitAmount } from '@/lib/utils'
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ travelId: string; eid: string }> }) {
   const { user } = await getRequestUser(req)
@@ -15,6 +15,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ trav
     include: { members: true },
   })
   if (!travel) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (!travel.members.some(m => m.userId === user.id)) {
+    return NextResponse.json({ error: 'Not a member' }, { status: 403 })
+  }
 
   const expense = await prisma.expense.findFirst({
     where: { id: eid, travelId: travel.id },
@@ -73,38 +76,41 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ trav
       return NextResponse.json({ error: 'Invalid payer' }, { status: 400 })
     }
     const memberIds = travel.members.map(m => m.id)
-    const extraPayersErr = validateExtraPayers(body.extraPayers, memberIds)
+    const extraPayersErr = validateExtraPayers(body.extraPayers, memberIds, body.amount, body.paidById)
     if (extraPayersErr) return NextResponse.json({ error: extraPayersErr }, { status: 400 })
     const splitMembersErr = validateSplitMemberIds(body.splitMemberIds, memberIds)
     if (splitMembersErr) return NextResponse.json({ error: splitMembersErr }, { status: 400 })
-    const splitsErr = validateSplits(body.splits, memberIds, body.amount)
+    const splitIds: string[] = body.splitMemberIds || travel.members.map((m: { id: string }) => m.id)
+    const splitsErr = validateSplits(body.splits, splitIds, body.amount)
     if (splitsErr) return NextResponse.json({ error: splitsErr }, { status: 400 })
 
-    await prisma.expenseSplit.deleteMany({ where: { expenseId: expense.id } })
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.expenseSplit.deleteMany({ where: { expenseId: expense.id } })
 
-    const updated = await prisma.expense.update({
-      where: { id: expense.id },
-      data: {
-        date: body.date,
-        description: body.description,
-        amount: body.amount,
-        currency: body.currency ? body.currency.toUpperCase() : body.currency,
-        paidById: body.paidById,
-        extraPayers: JSON.stringify(body.extraPayers || []),
-        splitType: body.splitType,
-        confirmed: body.confirmed !== false,
-        imageUrl: body.imageUrl,
-        splits: {
-          create: (body.splitMemberIds || travel.members.map((m: any) => m.id)).map((id: string) => ({
-            memberId: id,
-            amount: body.splits?.[id] != null ? parseFloat(body.splits[id]) : null,
-          })),
+      return tx.expense.update({
+        where: { id: expense.id },
+        data: {
+          date: body.date,
+          description: body.description,
+          amount: body.amount,
+          currency: body.currency ? body.currency.toUpperCase() : body.currency,
+          paidById: body.paidById,
+          extraPayers: JSON.stringify(body.extraPayers || []),
+          splitType: body.splitType,
+          confirmed: body.confirmed !== false,
+          imageUrl: body.imageUrl,
+          splits: {
+            create: splitIds.map((id: string) => ({
+              memberId: id,
+              amount: parseSplitAmount(body.splits?.[id]),
+            })),
+          },
         },
-      },
-      include: {
-        paidBy: true,
-        splits: { include: { member: true } },
-      },
+        include: {
+          paidBy: true,
+          splits: { include: { member: true } },
+        },
+      })
     })
 
     return NextResponse.json({ expense: updated })

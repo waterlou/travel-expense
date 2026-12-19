@@ -130,8 +130,8 @@ export default function EditExpensePage() {
           amount: parseFloat(ep.amount) || 0,
         })),
         splitMemberIds,
-        splits: Object.entries(splits).reduce((acc: any, [k, v]) => {
-          if (v) acc[k] = parseFloat(v)
+        splits: Object.entries(splits).reduce((acc: Record<string, number>, [k, v]) => {
+          if (v && splitMemberIds.includes(k)) acc[k] = parseFloat(v)
           return acc
         }, {} as Record<string, number>),
         imageUrl,
@@ -362,6 +362,14 @@ function CalculatorDialog({ open, value, onResult, onClose }: any) {
   const [display, setDisplay] = useState(value || '0')
   const [op, setOp] = useState<string | null>(null)
   const [prev, setPrev] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (open) {
+      setDisplay(value || '0')
+      setOp(null)
+      setPrev(null)
+    }
+  }, [open, value])
 
   function inputNum(n: string) {
     if (display === '0' && n !== '.') setDisplay(n)

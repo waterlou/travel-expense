@@ -2,6 +2,31 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getRequestUser } from '@/lib/api-key'
 import { isSingleUserMode } from '@/lib/single-user'
 import { prisma } from '@/lib/prisma'
+import type { Prisma } from '@prisma/client'
+
+class InviteUseError extends Error {}
+
+async function consumeInvite(tx: Prisma.TransactionClient, invite: { id: string; multiUse: boolean }) {
+  const used = await tx.invitation.updateMany({
+    where: {
+      id: invite.id,
+      active: true,
+      expiresAt: { gt: new Date() },
+      ...(invite.multiUse ? {} : { usageCount: 0 }),
+    },
+    data: {
+      usageCount: { increment: 1 },
+      ...(invite.multiUse ? {} : { active: false }),
+    },
+  })
+  if (used.count !== 1) {
+    throw new InviteUseError(
+      invite.multiUse
+        ? 'This invitation is no longer active or has expired'
+        : 'Code already used or no longer active'
+    )
+  }
+}
 
 export async function POST(req: NextRequest) {
   const { user } = await getRequestUser(req)
@@ -12,7 +37,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { code, memberId, newMember } = body
 
-    if (!code) return NextResponse.json({ error: 'Code required' }, { status: 400 })
+    if (typeof code !== 'string' || !code.trim()) return NextResponse.json({ error: 'Code required' }, { status: 400 })
 
     const invite = await prisma.invitation.findUnique({
       where: { code: code.toUpperCase() },
@@ -52,33 +77,41 @@ export async function POST(req: NextRequest) {
       if (!invite.travel.allowMemberCreate) {
         return NextResponse.json({ error: 'Creating new members is not allowed for this travel' }, { status: 403 })
       }
-      await prisma.travelMember.create({
-        data: { travelId: invite.travelId, userId: currentUserId, name: user.name || 'Member', isAdmin: false },
-      })
-      await prisma.invitation.update({
-        where: { id: invite.id },
-        data: { usageCount: { increment: 1 }, active: invite.multiUse ? undefined : false },
+      await prisma.$transaction(async (tx) => {
+        await consumeInvite(tx, invite)
+        await tx.travelMember.create({
+          data: { travelId: invite.travelId, userId: currentUserId, name: user.name || 'Member', isAdmin: false },
+        })
       })
       return NextResponse.json({ prefix: invite.travel.prefix, travelName: invite.travel.name })
     }
 
     // Step 3: claim specific member
+    if (typeof memberId !== 'string' || !memberId) return NextResponse.json({ error: 'Member required' }, { status: 400 })
+
     const target = await prisma.travelMember.findFirst({
       where: { id: memberId, travelId: invite.travelId, userId: null },
     })
     if (!target) return NextResponse.json({ error: 'That member slot is no longer available.' }, { status: 400 })
 
-    await prisma.travelMember.update({
-      where: { id: target.id },
-      data: { userId: currentUserId },
-    })
-    await prisma.invitation.update({
-      where: { id: invite.id },
-      data: { usageCount: { increment: 1 }, active: invite.multiUse ? undefined : false },
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.travelMember.updateMany({
+        where: { id: target.id, travelId: invite.travelId, userId: null },
+        data: { userId: currentUserId },
+      })
+      if (claimed.count !== 1) throw new InviteUseError('That member slot is no longer available.')
+      await consumeInvite(tx, invite)
     })
 
     return NextResponse.json({ prefix: invite.travel.prefix, travelName: invite.travel.name })
   } catch (error) {
+    if (error instanceof InviteUseError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+    const errorCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    if (errorCode === 'P2002') {
+      return NextResponse.json({ error: 'Already a member' }, { status: 400 })
+    }
     console.error('Join error:', error)
     return NextResponse.json({ error: 'Failed to join' }, { status: 500 })
   }

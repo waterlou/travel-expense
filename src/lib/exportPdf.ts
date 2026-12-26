@@ -173,7 +173,7 @@ class Renderer {
     text: string,
     x: number,
     yTop: number,
-    opts: { size?: number; color?: typeof BLACK; font?: PDFFont },
+    opts: { size?: number; color?: typeof BLACK; font?: PDFFont; bold?: boolean },
     rightBoundary?: number,
   ) {
     const size = opts.size ?? 8
@@ -184,6 +184,9 @@ class Renderer {
     const px = rightBoundary !== undefined ? rightBoundary * 2.83465 - width : x * 2.83465
     const py = (PAGE_H - yTop - bo) * 2.83465
     this.page.drawText(text, { x: px, y: py, size, font, color })
+    if (opts.bold) {
+      this.page.drawText(text, { x: px + 0.35, y: py, size, font, color })
+    }
   }
 
   // Table helper: header row + data rows
@@ -217,7 +220,7 @@ class Renderer {
         const groupH = lineH(groupSize, this.useCjk)
         this.ensure(groupH + 2)
         this.y += 1
-        this.drawAt(row.cells[0] || '', MARGIN, this.y, { size: groupSize, color: BLACK, font: this.fontCjk })
+        this.drawAt(row.cells[0] || '', MARGIN, this.y, { size: groupSize, color: BLACK, font: this.fontCjk, bold: true })
         this.y += groupH + 0.4
         return
       }
